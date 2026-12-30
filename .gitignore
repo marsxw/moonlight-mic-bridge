@@ -10,6 +10,9 @@ dist/
 *.json
 *.log
 *.exe
+*.so
+*.pcm
+input.txt
 *.zip
 *.tar.gz
 .env

@@ -1,0 +1,20 @@
+[Unit]
+Description=Moonlight Mic Bridge local RNNoise microphone
+After=pulseaudio.service
+PartOf=pulseaudio.service
+Before=moonlight-mic-default.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/moonlight-mic-bridge-noise/voice.py
+ExecStopPost=-/usr/bin/python3 %h/.local/share/moonlight-mic-bridge-noise/voice.py --remove
+Restart=on-failure
+RestartSec=5
+Environment=OPENBLAS_NUM_THREADS=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=pulseaudio.service

@@ -2,7 +2,7 @@
 
 Ubuntu 通过 Moonlight 远程使用 Windows 时，把 Ubuntu 麦克风送进 Windows 的录音设备。只有指定的串流窗口处于当前工作区、获得输入焦点且系统未锁屏时，才启动采集。切到另一个桌面或同桌面的其他窗口时，Ubuntu 会退出 `parec`，回到串流窗口后自动恢复。
 
-[下载 Windows x64 接收端](https://github.com/marsxw/moonlight-mic-bridge/releases/latest) · [下载配套源码](https://github.com/marsxw/moonlight-mic-bridge/archive/refs/tags/v1.0.0.zip) · [迁移到第二台电脑](#迁移到第二台电脑)
+[下载两端安装包](https://github.com/marsxw/moonlight-mic-bridge/releases/latest) · [下载配套源码](https://github.com/marsxw/moonlight-mic-bridge/archive/refs/tags/v1.1.0.zip) · [麦克风降噪](#麦克风降噪) · [迁移到第二台电脑](#迁移到第二台电脑)
 
 ```text
 Ubuntu · GNOME/Xorg                                  Windows x64
@@ -19,7 +19,7 @@ Moonlight       <─────── 画面和系统声音 ──────�
 - 发送端为 Ubuntu 的 GNOME **Xorg/X11** 桌面，使用 PulseAudio 或兼容的 PipeWire-Pulse。使用 GNOME 锁屏接口。Wayland、KDE、macOS 和手机端尚不支持。
 - 接收端为 Windows 11 x64，配合 [VB-CABLE](https://vb-audio.com/Cable/) 和 Sunshine。打包版已经带有 Python 运行时，驱动需另行安装。
 - 已在 Ubuntu 22.04、Moonlight Qt 6.2.0、Windows 11 上实测。[houmain/keymapper](https://github.com/houmain/keymapper) 为可选增强。
-- 音频为 48 kHz、16 位单声道 PCM，约 0.77 Mbps 加协议开销。接收端复制为双声道写入虚拟声卡。没有录音文件、云端中转、降噪或回声消除。
+- 音频为 48 kHz、16 位单声道 PCM，约 0.77 Mbps 加协议开销。接收端复制为双声道写入虚拟声卡。音频不落盘，无需云端中转。原生 PulseAudio 可选装本地 RNNoise 降噪和语音检测。
 
 ## 安装和配对
 
@@ -73,6 +73,35 @@ sudo ufw allow from 192.168.1.50 to any port 48621 proto tcp
 双击 `MoonlightMicBridge.exe` 打开状态面板。关闭面板不停止后台转发。「暂停」会断开连接并保留暂停状态，重新登录后也保持暂停。「恢复」会重新连接。只有指定窗口获得焦点且检测到对应进程的播放流时才采集。
 
 系统启动后需分别登录 Ubuntu 图形桌面和 Windows 用户账户。切走、锁屏或断网时不需要手动关闭程序。断网后依靠心跳超时停止采集，通常约 3 秒。焦点变化由桌面事件和 180 毫秒轮询共同检测，设备缓冲可能带来短暂延迟。
+
+## 麦克风降噪
+
+**v1.1.0 可选功能**。已经在用 v1.0.0 的用户只需更新 Ubuntu 端项目文件并运行下面的安装命令。无需改动 Windows、重建配对、调整防火墙或重新安装发送服务。每台 Ubuntu 只安装一次，所有主机共用。
+
+适用于 Ubuntu 的**原生 PulseAudio** 和物理 ALSA 麦克风。先在「设置 → 声音」选中要使用的内置或 USB 麦克风。若 `LC_ALL=C pactl info` 显示 PipeWire，请跳过此组件。基础转发仍可使用。不要在其他降噪虚拟麦克风上重复叠加。
+
+解压新版安装包并进入包含 `noise` 的目录，在 Ubuntu 桌面终端运行：
+
+```bash
+sudo apt update
+sudo apt install -y git curl ca-certificates build-essential autoconf automake libtool pkg-config python3-numpy pulseaudio-utils
+bash noise/install.sh
+```
+
+安装脚本以当前用户身份下载并编译 [Xiph RNNoise v0.2](https://github.com/xiph/rnnoise/tree/v0.2)，核对源码提交与模型 SHA-256，不覆盖系统库。首次安装需要联网，运行时仅在本机处理。安装完成后，`pactl get-default-source` 应显示 `moonlight_rnnoise`。在 Ubuntu 应用中选择 **Clear_Mic_RNNoise** 或系统默认输入，Windows 继续使用 **CABLE Output**。如果应用固定使用旧设备，手动切换一次。
+
+**原理和取舍**：每 10 毫秒处理一帧，使用 0.65 的语音概率阈值和约 70 毫秒的预缓冲。语音结束后保留约 340 毫秒再淡出。增益会随信号调整，安装脚本不会改动硬件增益。不同麦克风灵敏度不同，若原始声音已经破音，先降低物理麦克风输入音量。此功能不做扬声器回声消除，轻声说话可能被抑制，持续的纯音也可能短暂触发语音检测。
+
+**采集范围**：此虚拟输入会成为 Ubuntu 默认麦克风。只有应用请求该输入时才启动物理麦克风采集。切走 Moonlight 后 Windows 转发照常停止，Ubuntu 本地应用和打开的声音设置仍可能使用麦克风。切换物理麦克风时，选中新输入后重新运行安装命令。
+
+```bash
+systemctl --user status moonlight-mic-noise.service
+journalctl --user -u moonlight-mic-noise.service -n 30 --no-pager
+# 卸载降噪，保留串流配对和基础转发
+bash noise/install.sh --uninstall
+```
+
+卸载时应连接原来的声卡。降噪服务和配对服务彼此独立，若需完全移除项目，请分别卸载。
 
 ## 可选的 Keymapper 联动
 
@@ -130,6 +159,7 @@ Windows 点击「取消配对」会移除配对文件和登录启动项。关闭
 ## 开发与测试
 
 - Ubuntu 端使用系统 Python 3.10+，在项目根目录执行 `/usr/bin/python3 -m unittest -v`。测试使用模拟窗口和本地套接字，不访问麦克风。
+- 安装可选降噪组件后，在项目根目录运行 `PYTHONPATH="$HOME/.local/share/moonlight-mic-bridge-noise" /usr/bin/python3 -m unittest noise.test_voice` 测试语音门控和静音处理。
 - Windows x64 安装 Python 3.14（包含 Tk 和 py 启动器）后运行 `build.cmd`，生成 `dist\MoonlightMicBridge.exe`。从源码运行可在虚拟环境中安装 `sounddevice` 后执行 `python windows.py`。
 - 接收端命令行选项包括 `--install 路径`、`--pause`、`--resume`、`--unpair` 和 `--background`。
 - `wire.py` 定义 TLS 上的帧格式。接收端仅信任配对文件中的证书并核对主机 IP，发送端限制来源 IPv4 并检查配对凭据。请保护两端用户账户与配对文件，勿向公网开放服务。
